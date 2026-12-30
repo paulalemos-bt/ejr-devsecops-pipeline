@@ -1,0 +1,94 @@
+name: EJR Cloud - Pipeline Seguranca CIA (Aula 41)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  # 1. INTEGRIDADE: Testes automatizados
+  testes-automatizados:
+    name: Integridade - Testes Automatizados
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Executar testes automatizados
+        run: |
+          if [ -f "package.json" ]; then
+            npm ci
+            npm test
+          else
+            echo "Validando integridade estrutural do repositorio (arquitetura EJR Cloud)..."
+            test -d ".github/workflows" || (echo "ERRO: Pasta de workflows ausente." && exit 1)
+            echo "Integridade basica validada com sucesso."
+          fi
+
+  # 2. INTEGRIDADE: Verificacao automatizada de seguranca (SAST)
+  seguranca-sast:
+    name: Integridade - SAST (Semgrep)
+    runs-on: ubuntu-latest
+    needs: [testes-automatizados]
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+
+      - name: Executar Semgrep (bloqueia se houver falha critica)
+        uses: returntocorp/semgrep-action@v1
+        with:
+          config: p/default
+        # Sem continue-on-error: falhas criticas impedem a continuidade do pipeline
+
+  # 3. CONFIDENCIALIDADE + DISPONIBILIDADE: Deploy seguro
+  deploy-homologacao:
+    name: Confidencialidade & Disponibilidade - Deploy
+    runs-on: ubuntu-latest
+    needs: [seguranca-sast]
+    if: github.ref == 'refs/heads/main'
+    env:
+      API_TOKEN: ${{ secrets.API_TOKEN }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      APP_URL: ${{ secrets.APP_TARGET_URL }}
+    steps:
+      - name: Validar segredos sem expor valores nos logs
+        run: |
+          if [ -z "$API_TOKEN" ] || [ -z "$DB_PASSWORD" ] || [ -z "$APP_URL" ]; then
+            echo "ERRO: Secrets obrigatorios nao configurados no GitHub."
+            exit 1
+          fi
+          echo "Secrets validados com sucesso (valores protegidos pelo GitHub Actions)."
+          echo "Tentativa de exibicao mascarada nos logs: $API_TOKEN"
+
+      - name: Executar deploy na homologacao
+        run: |
+          echo "Iniciando implantacao da solucao EJR Cloud..."
+          echo "Destino configurado via Secret: $APP_URL"
+          echo "Deploy concluido (etapa simulada para o ambiente arquitetural)."
+
+  # 4. DISPONIBILIDADE: Verificacao pos-deploy (Health Check)
+  health-check:
+    name: Disponibilidade - Health Check
+    runs-on: ubuntu-latest
+    needs: [deploy-homologacao]
+    if: github.ref == 'refs/heads/main'
+    env:
+      APP_URL: ${{ secrets.APP_TARGET_URL }}
+    steps:
+      - name: Verificar disponibilidade HTTP apos deploy
+        run: |
+          echo "Verificando saude da aplicacao..."
+          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$APP_URL" || echo "000")
+          echo "Codigo HTTP retornado: $HTTP_STATUS"
+          if [ "$HTTP_STATUS" -ne 200 ] && [ "$HTTP_STATUS" -ne 301 ] && [ "$HTTP_STATUS" -ne 302 ]; then
+            echo "FALHA DE DISPONIBILIDADE: Aplicacao indisponivel (HTTP $HTTP_STATUS)."
+            exit 1
+          fi
+          echo "Aplicacao disponivel e respondendo normalmente!"
